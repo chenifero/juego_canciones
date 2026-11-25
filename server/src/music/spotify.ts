@@ -34,6 +34,25 @@ export class SpotifyError extends Error {
   }
 }
 
+/** Tope del Retry-After que hacemos caso (12 h): más allá, algo raro pasa y la dueña debe enterarse igualmente. */
+const MAX_RETRY_AFTER_S = 12 * 3600
+/** Hasta aquí es un freno por ráfaga (solo afecta a su zona); más largo es un cupo agotado y afecta a todo. */
+const BURST_MAX_S = 60
+
+/** «45 s», «80 min», «3 h»: lo que se le enseña a la dueña. */
+export function fmtWait(ms: number): string {
+  const s = Math.ceil(ms / 1000)
+  if (s < 90) return `${s} s`
+  if (s < 90 * 60) return `${Math.ceil(s / 60)} min`
+  return `${Math.ceil(s / 3600)} h`
+}
+
+function rateLimitMessage(remainingMs: number): string {
+  return remainingMs <= BURST_MAX_S * 1000
+    ? `Spotify pide esperar un poco (${fmtWait(remainingMs)})`
+    : `Spotify nos ha frenado por exceso de consultas. Vuelve a funcionar en ~${fmtWait(remainingMs)}`
+}
+
 /** La imagen mediana (~300px) es suficiente y pesa poco. */
 function pickCover(images: { url: string; width: number | null }[] | undefined): string {
   const imgs = [...(images ?? [])].sort((a, b) => (a.width ?? 0) - (b.width ?? 0))
@@ -67,6 +86,11 @@ export class SpotifyProvider implements MusicProvider {
 
   isConnected(): boolean {
     return !!this.tokens?.refreshToken
+  }
+
+  /** Milisegundos que faltan para que Spotify nos deje volver a preguntar (0 = libre). */
+  blockedForMs(scope: 'player' | 'catalog' = 'player'): number {
+    return Math.max(0, this.backoffUntil[scope] - Date.now())
   }
 
   accountName(): string | null {
@@ -210,8 +234,8 @@ export class SpotifyProvider implements MusicProvider {
 
   private async api(method: string, path: string, retried = false): Promise<unknown> {
     const scope = path.startsWith('/me/player') ? 'player' : 'catalog'
-    if (scope === 'catalog' && Date.now() < this.backoffUntil.catalog) throw new SpotifyError(429, 'Spotify pide esperar un poco')
-    if (scope === 'player' && Date.now() < this.backoffUntil.player) throw new SpotifyError(429, 'Spotify pide esperar un poco')
+    const blocked = this.blockedForMs(scope)
+    if (blocked > 0) throw new SpotifyError(429, rateLimitMessage(blocked))
     const token = await this.ensureToken()
     const res = await fetch(`${API}${path}`, { method, headers: { Authorization: `Bearer ${token}` } })
     if (res.status === 401 && !retried && this.tokens) {
@@ -219,10 +243,13 @@ export class SpotifyProvider implements MusicProvider {
       return this.api(method, path, true)
     }
     if (res.status === 429) {
-      // Con tope: un Retry-After enorme no puede dejar la música sin gestionar durante minutos
-      const wait = Math.min(30, Math.max(1, Number(res.headers.get('retry-after') ?? 5) || 5))
-      this.backoffUntil[scope] = Date.now() + wait * 1000
-      throw new SpotifyError(429, `Spotify limita peticiones (${wait}s)`)
+      // Se respeta el Retry-After real: seguir llamando durante un bloqueo largo solo lo empeora
+      const wait = Math.min(MAX_RETRY_AFTER_S, Math.max(1, Number(res.headers.get('retry-after') ?? 5) || 5))
+      const until = Date.now() + wait * 1000
+      this.backoffUntil[scope] = until
+      // Un bloqueo largo es el cupo de la app entera: tampoco vale preguntar por la otra zona
+      if (wait > BURST_MAX_S) this.backoffUntil.player = this.backoffUntil.catalog = until
+      throw new SpotifyError(429, rateLimitMessage(wait * 1000))
     }
     if (res.status === 204) return null
     const text = await res.text()

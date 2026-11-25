@@ -141,6 +141,15 @@ engine.onDuelResult = (r) => io.emit('duel:result', r)
 
 // ───────────────────────── bucle del reproductor ─────────────────────────
 
+/** Para no llenar el log: un mismo fallo de Spotify se escribe una vez cada 10 min (los números, como los minutos que faltan, no cuentan). */
+let lastLogged: { key: string; at: number } | null = null
+function logMusicError(message: string): void {
+  const key = message.replace(/\d+/g, '#')
+  if (lastLogged?.key === key && Date.now() - lastLogged.at < 10 * 60_000) return
+  lastLogged = { key, at: Date.now() }
+  console.error(`⚠️  Spotify: ${message}`)
+}
+
 let ticking = false
 async function tick(): Promise<void> {
   if (ticking) return
@@ -151,7 +160,12 @@ async function tick(): Promise<void> {
       result = await music.getPlayback()
     } catch (err) {
       lastMusicError = { message: (err as Error).message, at: Date.now() }
+      logMusicError(lastMusicError.message)
       result = { status: 'error' as const, playback: null }
+    }
+    if (result.status !== 'error' && lastLogged) {
+      console.log('✅ Spotify vuelve a responder')
+      lastLogged = null
     }
     const toQueue = engine.onPlayback(result.status, result.playback)
     if (toQueue) {
@@ -171,14 +185,28 @@ async function tick(): Promise<void> {
   }
 }
 
-function loop(): void {
-  // Cerca del duelo o del cierre, se mira cada segundo para que la fase cambie a tiempo
+/**
+ * Cada cuánto se pregunta a Spotify. Su cupo es limitado y el bucle corre las 24 h, así que
+ * solo se aprieta cuando hace falta: cerca del cierre o del duelo, con música sonando.
+ */
+function nextDelay(): number {
   const lockAt = engine.lockAt()
   const duelAt = engine.duelAt()
   const soon =
     (lockAt !== null && lockAt - Date.now() < 12_000) ||
     (duelAt !== null && Math.abs(duelAt - Date.now() - 5_000) < 7_000)
-  void tick().finally(() => setTimeout(loop, soon ? 1_000 : 2_500))
+  if (config.mock) return soon ? 1_000 : 2_500
+  // Con Spotify bloqueado no se llama (tick falla en local, sin tráfico) y se mira de vez en cuando para refrescar el aviso
+  const blocked = spotify?.blockedForMs('player') ?? 0
+  if (blocked > 0) return Math.min(blocked + 500, 30_000)
+  if (soon) return 1_000
+  if (!engine.open) return 30_000 // noche cerrada: solo para el piloto del mando
+  if (lockAt !== null) return 4_000 // sonando: el progreso se calcula en el móvil, no hace falta más
+  return onlineUserIds().size ? 5_000 : 15_000 // abierta pero sin música: vale esperar más si no hay nadie
+}
+
+function loop(): void {
+  void tick().finally(() => setTimeout(loop, nextDelay()))
 }
 
 // ───────────────────────── sockets ─────────────────────────
@@ -381,6 +409,7 @@ io.on('connection', (socket) => {
     admin(p)
     void socket.join('admin')
     broadcast()
+    void tick() // con la noche cerrada se mira poco: al abrir el mando, que el piloto esté al día
     return true
   })
   on(socket, 'admin:newCode', (p) => {
@@ -389,8 +418,10 @@ io.on('connection', (socket) => {
   })
   on(socket, 'admin:night', (p) => {
     admin(p)
-    if (p.open) engine.openNight()
-    else {
+    if (p.open) {
+      engine.openNight()
+      void tick() // la noche cerrada se mira poco: al abrir, que el mando se ponga al día ya
+    } else {
       engine.closeNight()
       deleteAllPhotos()
       // Los usuarios se han borrado: cada móvil conectado olvida el suyo y, al reabrir, pide alias nuevo.

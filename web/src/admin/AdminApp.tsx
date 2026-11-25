@@ -313,7 +313,7 @@ function Panel({ state, admin, connected, onLogout }: { state: PublicState; admi
       : state.spotify === 'no-device'
         ? 'Spotify parado: dale al play en el móvil'
         : state.spotify === 'error'
-          ? 'No llego a Spotify. Reintentando.'
+          ? (admin.musicError?.message ?? 'No llego a Spotify. Reintentando.')
           : recentError
 
   return (

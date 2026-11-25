@@ -688,3 +688,20 @@ A Sergio le gusta cómo se ven los juegos, pero los quería **un poco más difí
 - Borrada la página `/cartel` (`web/src/Poster.tsx`) y su ruta, el botón «Imprimir el cartel» de Ajustes, la mención en el tour del mando y en el README. El QR de las dosis sigue igual.
 - Ahora `/cartel` abre el juego normal. Tipos, `npm test` y build en verde.
 
+## 20/11/2026 · Plan si hay muchos clientes (solo conversación)
+
+- Sergio preguntó qué hacer si el proyecto crece a muchos bares. Resumen: el límite es Spotify (modo desarrollo: 1 Client ID, 5 cuentas autorizadas, Premium del dueño de la app). Pasos por tamaño y riesgos, guardados en la ficha del cerebro. No se tocó código.
+
+## 25/11/2026 · Investigación: «No llego a Spotify. Reintentando.» (solo diagnóstico, sin tocar código)
+
+- La clienta vio ese aviso rosa en el mando al final de la noche del sábado. Hoy el servidor de Fly sigue en estado `error` (comprobado por socket público).
+- **Causa confirmada hoy:** la API de Spotify contesta `429 QUOTA_EXCEEDED` a `/me/player` con `Retry-After: 4821` s (~80 min). `/me` sí responde 200 (token y cuenta de Rakel bien).
+- **Por qué empeora:** `server/src/music/spotify.ts` recorta el `Retry-After` a 30 s, así que sigue preguntando cada 1–2,5 s (`tick` en `index.ts`) durante todo el bloqueo, y el aviso del mando oculta el motivo real (`state.spotify === 'error'` no enseña `musicError`). Además el bucle consulta Spotify las 24 h aunque no haya nadie (~1.400 consultas/hora).
+- No hay logs del sábado en Fly (los errores de `getPlayback` no se escriben en consola), así que el sábado es una deducción, no una prueba.
+- Aclaración de Sergio: el código de la captura (7287) y el de hoy (9986) difieren porque él cerró la noche después.
+- **Arreglos aplicados (sin publicar aún):**
+  - `spotify.ts`: se respeta el `Retry-After` real (tope 12 h); un bloqueo de más de 60 s frena también las búsquedas; mensaje claro («Spotify nos ha frenado por exceso de consultas. Vuelve a funcionar en ~81 min»). Nuevo `blockedForMs()`.
+  - `index.ts`: consulta mucho menos: 30 s con la noche cerrada, 4 s sonando, 5 s o 15 s (sin gente) sin música, 1 s solo cerca del cierre/duelo, y nada de llamadas mientras dura el bloqueo. Al abrir la noche o entrar al mando se consulta al momento. El simulador mantiene su ritmo de siempre.
+  - Los fallos de Spotify se escriben en el log de Fly (una vez cada 10 min por tipo) y «Spotify vuelve a responder» al recuperarse.
+  - `AdminApp.tsx`: el aviso rosa enseña el motivo real del error.
+  - Prueba nueva `server/scripts/spotify-limits.ts` (fetch falso), añadida a `npm test`. Tipos y pruebas en verde.
