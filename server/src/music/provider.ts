@@ -20,8 +20,11 @@ export interface MusicProvider {
   accountName(): string | null
   getPlayback(): Promise<PlaybackResult>
   search(query: string): Promise<TrackInfo[]>
-  /** Álbumes que encajan con ese nombre y artista (el primero es el mejor). Para el juego de carátulas. */
-  searchAlbums(name: string, artist: string): Promise<AlbumInfo[]>
+  /**
+   * Álbumes que encajan con ese nombre y artista (el primero es el mejor). Para el juego de carátulas.
+   * `loose`: sin filtros de álbum/artista (más amplia, para cuando la exacta no lo encuentra).
+   */
+  searchAlbums(name: string, artist: string, loose?: boolean): Promise<AlbumInfo[]>
   getTrack(id: string): Promise<TrackInfo | null>
   addToQueue(uri: string): Promise<void>
   skip(): Promise<void>

@@ -167,7 +167,7 @@ export const FAMOUS_ALBUMS: [string, string][] = [
   ['Pies Descalzos', 'Shakira'],
   ['¿Dónde Están los Ladrones?', 'Shakira'],
   ['Laundry Service', 'Shakira'],
-  ['Fijación Oral, Vol. 1', 'Shakira'],
+  ['Fijación Oral Volumen 1', 'Shakira'],
   ['Sale el Sol', 'Shakira'],
   ['Las Mujeres Ya No Lloran', 'Shakira'],
   ['Vuelve', 'Ricky Martin'],
@@ -211,7 +211,7 @@ export const FAMOUS_ALBUMS: [string, string][] = [
   ['Sin Documentos', 'Los Rodríguez'],
   ['19 Días y 500 Noches', 'Joaquín Sabina'],
   ['Física y Química', 'Joaquín Sabina'],
-  ['Pájaros de Barro', 'Manolo García'],
+  ['Arena en los Bolsillos', 'Manolo García'],
   ['Corazón Latino', 'David Bisbal'],
   ['Que el Cielo Espere Sentao', 'Melendi'],
   ['Animales', 'Pereza'],
@@ -247,10 +247,17 @@ export function bestAlbum(name: string, artist: string, found: AlbumInfo[]): Alb
 
 // El simulador inventa sus portadas: van aparte para que no se cuelen en el juego con Spotify
 const FILE = config.mock ? 'albums-mock.json' : 'albums.json'
-/** Búsquedas de portadas a la vez (pocas, para no gastar el cupo de Spotify de golpe). */
-const AT_ONCE = 3
+/**
+ * Pausa entre búsquedas de portadas (se hacen de una en una). Más de golpe, Spotify nos frena a
+ * la mitad (pasó con 3 a la vez: 125 de 206) y de paso deja sin buscador a los clientes.
+ */
+const PACE_MS = config.mock ? 0 : 350
+/** Si Spotify frena más que esto, se deja para más tarde en vez de esperar. */
+const MAX_WAIT_MS = 60_000
 /** Los álbumes que no se encontraron se vuelven a buscar como mucho cada 12 h. */
 const RETRY_MS = 12 * 60 * 60_000
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const keyOf = (name: string, artist: string) => `${norm(name)}|${norm(artist)}`
 /** Portadas ya encontradas. Se guardan en data/ para no buscarlas otra vez tras cada reinicio. */
@@ -266,32 +273,51 @@ function current(): AlbumInfo[] {
   })
 }
 
+/** Artistas distintos con portada: es lo que pide la partida (4 opciones de artistas distintos). */
+function artistsReady(): number {
+  return new Set(current().map((a) => norm(a.artist))).size
+}
+
 /**
- * Las portadas de la lista. Busca en segundo plano las que falten (unas pocas a la vez) y solo
- * hace esperar a quien juega si aún no hay bastantes para montar la partida.
+ * Las portadas de la lista. Busca en segundo plano las que falten (de una en una, sin prisa) y
+ * solo hace esperar a quien juega si aún no hay bastantes para montar la partida.
  */
 export async function famousAlbums(music: MusicProvider, minNeeded: number): Promise<AlbumInfo[]> {
   const missing = FAMOUS_ALBUMS.filter(([name, artist]) => !found.has(keyOf(name, artist)))
-  const wait = current().length < minNeeded ? 60 * 60_000 : RETRY_MS
+  const wait = artistsReady() < minNeeded ? 60 * 60_000 : RETRY_MS
   if (missing.length && !loading && Date.now() - triedAt > wait) {
     triedAt = Date.now()
     let ready: () => void = () => {}
     const enough = new Promise<void>((r) => (ready = r))
-    const todo = [...missing]
-    const worker = async () => {
+    // En desorden: así las primeras que llegan ya son de muchos artistas distintos
+    const todo = missing.map((m) => ({ m, k: Math.random() })).sort((a, b) => a.k - b.k).map((x) => x.m)
+    console.log(`Carátulas: buscando ${todo.length} portadas en segundo plano`)
+    const load = async () => {
       for (let next = todo.shift(); next; next = todo.shift()) {
         const [name, artist] = next
         try {
-          const hit = bestAlbum(name, artist, await music.searchAlbums(name, artist))
+          // Si la búsqueda con filtros no da con él, una más sin filtros (pasa con «Harry's House» o «Dua Lipa»)
+          const hit =
+            bestAlbum(name, artist, await music.searchAlbums(name, artist)) ??
+            bestAlbum(name, artist, await music.searchAlbums(name, artist, true))
           // Se enseña el nombre limpio de la lista, no «(Deluxe Edition)»
           if (hit) found.set(keyOf(name, artist), { name, artist, cover: hit.cover })
         } catch {
-          // Spotify frenado o sin conexión: se reintenta más tarde
+          // Spotify nos frena: si es un momento, se espera y se repite este; si es largo, otro día
+          const blocked = music.blockedForMs?.('catalog') ?? 0
+          if (blocked > MAX_WAIT_MS) break
+          if (blocked > 0) {
+            todo.unshift(next)
+            await sleep(blocked + 1_000)
+            continue
+          }
+          // Otro fallo (sin conexión, etc.): se salta y se reintenta más tarde
         }
-        if (current().length >= minNeeded * 2) ready()
+        if (artistsReady() >= minNeeded * 2) ready()
+        await sleep(PACE_MS)
       }
     }
-    loading = Promise.all(Array.from({ length: AT_ONCE }, worker))
+    loading = load()
       .then(() => {
         writeJson(FILE, Object.fromEntries(found))
         console.log(`Carátulas: ${current().length} de ${FAMOUS_ALBUMS.length} álbumes con portada`)
@@ -301,8 +327,8 @@ export async function famousAlbums(music: MusicProvider, minNeeded: number): Pro
         loading = null
         ready()
       })
-    if (current().length < minNeeded) await enough
-  } else if (loading && current().length < minNeeded) {
+    if (artistsReady() < minNeeded) await enough
+  } else if (loading && artistsReady() < minNeeded) {
     await loading
   }
   return current()

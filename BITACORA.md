@@ -737,3 +737,14 @@ A Sergio le gusta cómo se ven los juegos, pero los quería **un poco más difí
   - Portadas guardadas en `data/albums.json` (las del simulador, en `albums-mock.json`), para no volver a buscarlas en Spotify tras cada reinicio o despliegue. Se buscan de 3 en 3 en segundo plano; solo se espera si aún no hay bastantes para una partida. Las que no aparecen se reintentan cada 12 h y el log dice cuántas hay («Carátulas: N de 206»).
 - La prueba `server/scripts/trivia.ts` comprueba también la lista (sin repetidos) y 62 partidas seguidas sin repetir portada. Tipos, pruebas y build en verde. Sin subir a GitHub.
 - **Sin comprobar contra Spotify real** (en local no hay credenciales): si algún nombre no coincide con el de Spotify, ese álbum se salta solo. Mirar el log de Fly tras el primer juego de Carátula.
+
+## 27/11/2026 · Publicado
+
+- Subido a `main` (`ac1dc3d`: VS solo para quienes pidieron las finalistas, dosis a cualquier canción, Trivia de éxitos y Carátula de 206 álbumes). Pruebas de GitHub y despliegue a Fly en verde; https://barmagames.fly.dev responde. Pendiente: mirar en el log de Fly la línea «Carátulas: N de 206» después del primer juego de Carátula.
+
+## 27/11/2026 · Carátulas: búsqueda sin prisas (206 de 206)
+
+- **Prueba de Sergio en local con Spotify real:** salieron 125 de 206. Faltaban las 81 últimas seguidas: las 3 búsquedas a la vez hicieron que Spotify nos frenara (429 corto) y el resto se dio por perdido.
+- **Arreglo (`albums.ts`):** se busca de una en una con 350 ms de pausa (sin pausa en el simulador). Ante un frenazo corto se espera y se repite el mismo álbum; si dura más de 60 s, se deja para más tarde. El orden de búsqueda es aleatorio y la espera de la primera partida cuenta artistas distintos, no álbumes: la prueba de humo pilló que las 12 primeras de la lista eran de solo 4 artistas. Línea nueva en el log: «Carátulas: buscando N portadas en segundo plano».
+- **7 que no salían por el nombre:** `searchAlbums(name, artist, loose)` en Spotify. Si la búsqueda con filtros `album:`/`artist:` no lo encuentra (falla con apóstrofos y discos con el nombre del artista: «Harry's House», «Hollywood's Bleeding», «Dua Lipa», «Hombres G», «Pablo Alborán»), se repite sin filtros. «Fijación Oral, Vol. 1» pasa a «Fijación Oral Volumen 1»; «Pájaros de Barro» era una canción y se cambia por su disco, «Arena en los Bolsillos».
+- Resultado en local: **206 de 206**. Tipos y pruebas en verde. Sin subir todavía (en Fly sigue la versión que busca de 3 en 3).

@@ -163,8 +163,10 @@ export class SpotifyProvider implements MusicProvider {
     return (res?.tracks?.items ?? []).filter(Boolean).map(mapTrack)
   }
 
-  async searchAlbums(name: string, artist: string): Promise<AlbumInfo[]> {
-    const params = new URLSearchParams({ q: `album:${name} artist:${artist}`, type: 'album', limit: '8', market: config.spotify.market })
+  async searchAlbums(name: string, artist: string, loose = false): Promise<AlbumInfo[]> {
+    // Con filtros es más exacto, pero falla con apóstrofos o discos que se llaman como el artista: por eso hay `loose`
+    const q = loose ? `${name} ${artist}` : `album:${name} artist:${artist}`
+    const params = new URLSearchParams({ q, type: 'album', limit: '8', market: config.spotify.market })
     const res = (await this.api('GET', `/search?${params}`)) as {
       albums: { items: { name: string; artists: { name: string }[]; images: { url: string; width: number | null }[] }[] }
     } | null
