@@ -2,6 +2,7 @@ import { ArrowDown, UsersThree } from '@phosphor-icons/react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import type { MeState, PublicState, PublicUser, SongRequest } from '../../../shared/types.ts'
+import { inMyDuel, isFinalist } from '../lib/duel.ts'
 import { cx } from '../lib/util.ts'
 import { Avatar } from './Avatar.tsx'
 import { Led, MarkerCircle } from './machine.tsx'
@@ -43,9 +44,12 @@ function Rung({
   onSelect: (r: SongRequest) => void
 }) {
   const reduce = useReducedMotion()
-  const { duel, phase } = state
-  const side = phase === 'duel' && duel ? (duel.aId === r.id ? 'a' : duel.bId === r.id ? 'b' : null) : null
-  const frozen = phase === 'duel' && !side
+  const { duel } = state
+  // Quien juega el VS ve las dos finalistas en sus colores y lo demás apagado.
+  // El resto ve apagadas las finalistas (no puede votarlas ni jugar por ellas) y lo demás sigue igual.
+  const mineInDuel = inMyDuel(state, me)
+  const side = mineInDuel && duel ? (duel.aId === r.id ? 'a' : duel.bId === r.id ? 'b' : null) : null
+  const frozen = mineInDuel ? !side : isFinalist(state, r.id)
   const mine = me?.activeRequestId === r.id
   const myTeam = me?.teamId === r.id
   const lit = side === 'a' || (!side && pos === 1 && !frozen)

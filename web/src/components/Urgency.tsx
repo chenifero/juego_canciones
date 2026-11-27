@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from 'react'
-import type { PublicState } from '../../../shared/types.ts'
+import type { MeState, PublicState } from '../../../shared/types.ts'
+import { inMyDuel } from '../lib/duel.ts'
 import { useServerNow } from '../lib/store.ts'
 import { vibrate } from '../lib/util.ts'
 
@@ -14,17 +15,20 @@ export const URGENT_MS = 10_000
  */
 export function Urgency({
   state,
+  me,
   shakeRef,
   onChange,
 }: {
   state: PublicState
+  me: MeState | null
   shakeRef: RefObject<HTMLElement | null>
   onChange: (urgent: boolean) => void
 }) {
   const now = useServerNow(4)
   const toLock = state.lockAt ? state.lockAt - now : null
   const live =
-    (state.phase === 'open' || state.phase === 'duel') &&
+    // En el VS la alarma es solo para sus dos protagonistas: para el resto no se cierra nada
+    (state.phase === 'open' || (state.phase === 'duel' && inMyDuel(state, me))) &&
     state.ranking.length > 0 &&
     toLock !== null &&
     toLock > 0 &&

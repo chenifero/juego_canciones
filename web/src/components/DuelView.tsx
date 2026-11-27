@@ -90,8 +90,8 @@ export function DuelOverlay({
   const y = (1 - ratio) * 100
   const clip = `polygon(0% 0%, 100% 0%, 100% ${y - 7}%, 0% ${y + 7}%)`
 
-  const myTeam = duel && me?.teamId && (me.teamId === duel.a.id || me.teamId === duel.b.id) ? me.teamId : null
-  const ownOutside = !!me?.activeRequestId && duel && me.activeRequestId !== duel.a.id && me.activeRequestId !== duel.b.id
+  // Solo la abren las dos personas que pidieron las finalistas: cada una vota y juega por la suya
+  const mine = duel && me?.activeRequestId && (me.activeRequestId === duel.a.id || me.activeRequestId === duel.b.id) ? me.activeRequestId : null
   const urgent = toLock <= 10_000
   const vote = 2
 
@@ -148,11 +148,11 @@ export function DuelOverlay({
             </div>
 
             <div className="bezel mx-4 mb-1 grid grid-cols-2 gap-3 rounded-machine p-3">
-              {myTeam ? (
+              {mine && (
                 <>
                   <button
                     disabled={!!me?.votedThisRound}
-                    onClick={() => onSupport(myTeam)}
+                    onClick={() => onSupport(mine)}
                     className="pulsador h-16 bg-paper font-display text-[17px] text-print"
                   >
                     {me?.votedThisRound ? 'Votado' : `Votar +${vote}`}
@@ -162,17 +162,6 @@ export function DuelOverlay({
                     className="pulsador flex h-16 items-center justify-center gap-2 bg-amber font-display text-[17px] text-print"
                   >
                     <Lightning size={22} weight="fill" aria-hidden /> Jugar
-                  </button>
-                </>
-              ) : ownOutside ? (
-                <p className="col-span-2 py-2 text-center text-[16px] font-semibold">La tuya espera a la siguiente ronda.</p>
-              ) : (
-                <>
-                  <button onClick={() => onSupport(duel.a.id)} className="pulsador glass h-16 font-display text-[15px]">
-                    Apoyar arriba
-                  </button>
-                  <button onClick={() => onSupport(duel.b.id)} className="pulsador glass-rival h-16 font-display text-[15px]">
-                    Apoyar abajo
                   </button>
                 </>
               )}

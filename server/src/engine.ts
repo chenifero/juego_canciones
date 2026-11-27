@@ -17,7 +17,7 @@ import type {
   TrackInfo,
 } from '../../shared/types.ts'
 import type { Playback } from './music/provider.ts'
-import { buildCoverQuiz, buildTriviaQuiz, poolEntries, type BuiltRound } from './quiz.ts'
+import { buildCoverQuiz, buildTriviaQuiz, type BuiltRound } from './quiz.ts'
 import { safeEqual, sha256 } from './ratelimit.ts'
 
 /** Cuánto dura una sesión de la dueña antes de pedir el PIN otra vez. */
@@ -175,6 +175,8 @@ export class Engine {
   /** Puntos de juego (antes de multiplicadores) que lleva cada jugador esta ronda. */
   private gamePoints = new Map<string, number>()
   private sessions = new Map<string, Session>()
+  /** Carátulas que ya le han salido a cada jugador esta noche (para no repetírselas). */
+  private coversSeen = new Map<string, Set<string>>()
   private doses = new Map<string, Dose>()
 
   /** Se llama cuando algo cambia (para emitir estado y guardar). */
@@ -343,16 +345,23 @@ export class Engine {
     }
   }
 
-  /** ¿Puede esta canción recibir puntos ahora? (en el duelo solo las dos finalistas) */
-  private frozen(r: Req): boolean {
+  /** ¿Es esta canción una de las dos finalistas del VS en marcha? */
+  private isFinalist(r: Req): boolean {
+    return this.phase === 'duel' && !!this.duel && (r.id === this.duel.aId || r.id === this.duel.bId)
+  }
+
+  /**
+   * ¿Le está vedado a este jugador darle puntos a esta canción ahora? El VS es cosa de quienes
+   * pidieron las dos finalistas: el resto no las vota ni juega por ellas (sí puede darles una dosis),
+   * y las demás canciones siguen abiertas para todos.
+   */
+  private frozen(r: Req, u: User): boolean {
     if (r.status !== 'waiting') return true
-    if (this.phase === 'duel' && this.duel) return r.id !== this.duel.aId && r.id !== this.duel.bId
-    return false
+    return this.isFinalist(r) && r.userId !== u.id
   }
 
   private addPoints(r: Req, base: number): number {
-    const inDuel = this.phase === 'duel' && this.duel && (r.id === this.duel.aId || r.id === this.duel.bId)
-    const pts = Math.round(base * (inDuel ? 2 : 1))
+    const pts = Math.round(base * (this.isFinalist(r) ? 2 : 1))
     r.points += pts
     return pts
   }
@@ -426,8 +435,8 @@ export class Engine {
     let points = 0
     let message = `Te has unido al equipo de «${r.track.title}»`
     if (!this.voted.has(u.id)) {
-      if (this.frozen(r)) {
-        message = this.phase === 'duel' ? '¡Duelo final! Solo suman las dos finalistas' : 'Esta canción ya no admite votos'
+      if (this.frozen(r, u)) {
+        message = this.isFinalist(r) ? 'Esa está en el VS: ahí solo juega quien la pidió' : 'Esta canción ya no admite votos'
       } else {
         points = this.addPoints(r, this.settings.votePoints)
         this.voted.add(u.id)
@@ -450,10 +459,15 @@ export class Engine {
     return fit
   }
 
-  /** ¿Juega este usuario en el VS (su equipo es una de las dos finalistas)? */
+  /** La finalista del VS que pidió este usuario, si la hay: solo esas dos personas juegan el VS. */
+  private duelSongOf(u: User): Req | undefined {
+    const own = this.activeRequestOf(u)
+    return own && this.isFinalist(own) ? own : undefined
+  }
+
+  /** ¿Juega este usuario en el VS (pidió una de las dos finalistas)? */
   inDuel(u: User): boolean {
-    const t = this.teamOf(u)?.id
-    return this.phase === 'duel' && !!this.duel && !!t && (t === this.duel.aId || t === this.duel.bId)
+    return !!this.duelSongOf(u)
   }
 
   energyLeft(u: User): number {
@@ -471,25 +485,18 @@ export class Engine {
     return (u.teamId ? this.requests.get(u.teamId) : undefined) ?? this.activeRequestOf(u)
   }
 
-  /** Las canciones de esta noche (ranking, cola y lo que ha sonado): salen antes en la carátula pixelada. */
-  tracksTonight(): TrackInfo[] {
-    return [
-      ...[...this.requests.values()].map((r) => r.track),
-      ...this.history.map((h) => h.track),
-      ...(this.playback?.track ? [this.playback.track] : []),
-    ]
-  }
-
-  /** `pool`: canciones de reserva para montar las preguntas (solo en carátula y trivia). */
-  startGame(u: User, game: unknown, pool: TrackInfo[] = [], albums: AlbumInfo[] = []): GameSession {
-    const duel = this.inDuel(u)
+  /** `albums`: portadas para la carátula (la trivia sale de su banco de éxitos, `hits.ts`). */
+  startGame(u: User, game: unknown, albums: AlbumInfo[] = []): GameSession {
+    // Quien pidió una finalista juega el VS por la suya, aunque estuviera ayudando a otra
+    const duelSong = this.duelSongOf(u)
+    const duel = !!duelSong
     if (!duel && !GAME_IDS.includes(game as GameId)) throw new GameError('Juego desconocido')
-    const r = this.teamOf(u)
+    const r = duelSong ?? this.teamOf(u)
     if (!r) throw new GameError('Primero elige por qué canción juegas', 'NO_TEAM')
     const own = r.userId === u.id
-    if (this.frozen(r)) {
+    if (this.frozen(r, u)) {
       throw new GameError(
-        this.phase === 'duel' ? '¡Duelo final! Únete a una de las dos finalistas para jugar' : 'Tu canción ya no admite puntos',
+        this.isFinalist(r) ? 'Esa está en el VS: ahí solo juega quien la pidió. Juega por otra' : 'Tu canción ya no admite puntos',
         'FROZEN',
       )
     }
@@ -500,8 +507,12 @@ export class Engine {
     }
 
     const buildQuiz = (g: GameId): BuiltRound[] | null | undefined => {
-      if (g === 'cover') return buildCoverQuiz(albums)
-      if (g === 'trivia') return buildTriviaQuiz(poolEntries([...this.tracksTonight(), ...pool]))
+      if (g === 'cover') {
+        let seen = this.coversSeen.get(u.id)
+        if (!seen) this.coversSeen.set(u.id, (seen = new Set()))
+        return buildCoverQuiz(albums, seen)
+      }
+      if (g === 'trivia') return buildTriviaQuiz()
       return undefined
     }
 
@@ -669,6 +680,8 @@ export class Engine {
 
     const r = this.requests.get(s.requestId)
     if (!r || r.status !== 'waiting') return { points: 0, score: shown, message: `${label}. Tu canción ya no está en juego` }
+    // Partida empezada antes del VS por una finalista ajena: en el VS solo suman quienes las pidieron
+    if (this.frozen(r, u)) return { points: 0, score: shown, message: `${label}. Esa está en el VS: ahí solo juega quien la pidió` }
     if (base === 0) return { points: 0, score: shown, message: `${label}. ¡Casi! Esta vez no suma` }
     // Tope de puntos de juego por jugador y ronda: aunque alguien reporte marcas perfectas, no se lleva toda la escalera
     const used = this.gamePoints.get(u.id) ?? 0
@@ -708,8 +721,8 @@ export class Engine {
     if (d.used) throw new GameError('Esa dosis ya se ha usado')
     if (d.expiresAt < Date.now()) throw new GameError('Esa dosis ha caducado: pide otra en la barra')
     const r = typeof requestId === 'string' ? this.requests.get(requestId) : undefined
+    // La dosis vale para cualquier canción del ranking, también para las del VS (a ellas les llega ×2)
     if (!r || r.status !== 'waiting') throw new GameError('Elige una canción que esté en el ranking')
-    if (this.frozen(r)) throw new GameError('¡Duelo final! Solo puedes dársela a una de las dos finalistas')
     d.used = true
     const points = this.addPoints(r, d.points)
     this.onChange()
@@ -919,7 +932,8 @@ export class Engine {
     const hourEnd = recent.length >= this.settings.maxPerHour ? recent[0]! + HOUR : 0
     const next = Math.max(cooldownEnd, hourEnd)
     const waitReason = next <= now ? null : hourEnd >= cooldownEnd ? 'hour' : 'cooldown'
-    const team = this.teamOf(u)
+    // En el VS, quien pidió una finalista juega por la suya
+    const team = this.duelSongOf(u) ?? this.teamOf(u)
     const playingOwn = !team || team.userId === u.id
     const ownEnergy = this.energyLeft(u)
     const helpEnergy = this.helpLeft(u, now)
@@ -1043,6 +1057,7 @@ export class Engine {
     this.gamePoints.clear()
     this.sessions.clear()
     this.doses.clear()
+    this.coversSeen.clear()
     this.phase = 'idle'
     this.duel = null
     this.lastTrackId = null

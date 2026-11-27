@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
+import type { MeState } from '../../../shared/types.ts'
 import { onDuelResult, type DuelResult } from '../lib/store.ts'
 import { vibrate } from '../lib/util.ts'
 import { Avatar } from './Avatar.tsx'
@@ -39,16 +40,19 @@ function Coins() {
 }
 
 /** Premio: se decide qué canción suena después. */
-export function WinnerOverlay() {
+export function WinnerOverlay({ me }: { me: MeState | null }) {
   const [res, setRes] = useState<DuelResult | null>(null)
+  // Solo para quienes pidieron la ganadora o la perdedora: al resto no se le corta lo que esté haciendo
+  const myId = me?.user.id
 
   useEffect(
     () =>
       onDuelResult((r) => {
+        if (!myId || (r.winner.by.id !== myId && r.loser?.by.id !== myId)) return
         setRes(r)
         vibrate([60, 40, 60, 40, 120])
       }),
-    [],
+    [myId],
   )
   useEffect(() => {
     if (!res) return

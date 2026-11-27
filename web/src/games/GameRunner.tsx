@@ -57,7 +57,7 @@ export function GameRunner({
   }, [stage])
 
   useEffect(() => {
-    if (session) startedInDuel.current = state.phase === 'duel'
+    if (session) startedInDuel.current = !!session.duel
     // Solo al empezar cada partida
   }, [session])
 

@@ -2,6 +2,7 @@ import { Pill } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { MeState, PublicState } from '../../../shared/types.ts'
 import { emit } from '../lib/socket.ts'
+import { isFinalist } from '../lib/duel.ts'
 import { cx, vibrate } from '../lib/util.ts'
 import { Led } from './machine.tsx'
 import { Sheet } from './Sheet.tsx'
@@ -20,8 +21,8 @@ export function DoseSheet({
   onClose: () => void
 }) {
   const [sending, setSending] = useState(false)
-  const duel = state.phase === 'duel' ? state.duel : null
-  const options = state.ranking.filter((r) => !duel || r.id === duel.aId || r.id === duel.bId)
+  // Vale para cualquier canción del ranking (a las del VS les llega ×2)
+  const options = state.ranking
   const preferred = me?.teamId
 
   async function give(requestId: string) {
@@ -46,7 +47,7 @@ export function DoseSheet({
         <Pill size={34} weight="fill" aria-hidden />
         <p className="flex-1 font-display text-[16px] leading-tight">¿A qué canción se la das?</p>
         <span className="led-well rounded-[4px] px-2 py-1.5">
-          <Led value={state.dosePoints * (duel ? 2 : 1)} digits={2} className="text-[22px]" />
+          <Led value={state.dosePoints} digits={2} className="text-[22px]" />
         </span>
       </div>
       {options.length === 0 ? (
@@ -69,7 +70,7 @@ export function DoseSheet({
                       {r.by.alias}, {r.points} puntos
                     </span>
                   </span>
-                  <span className="font-display text-[14px]">Dar</span>
+                  <span className="font-display text-[14px]">{isFinalist(state, r.id) ? 'Dar ×2' : 'Dar'}</span>
                 </button>
               </li>
             ))}

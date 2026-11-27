@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
-import type { AlbumInfo, QuizRound, TrackInfo } from '../../shared/types.ts'
+import type { AlbumInfo, QuizRound } from '../../shared/types.ts'
+import { HITS, type Hit } from './hits.ts'
 
 /** Pregunta lista para el cliente + la respuesta buena (que no sale del servidor). */
 export interface BuiltRound {
@@ -12,21 +13,8 @@ export const COVER_TIME_MS = 7_000
 export const TRIVIA_ROUNDS = 5
 export const TRIVIA_TIME_MS = 8_000
 
-/** Lo que hace falta para montar una partida: canciones de artistas distintos. */
+/** Lo que hace falta para montar la partida de carátulas: álbumes de artistas distintos. */
 export const MIN_ARTISTS = 6
-
-/** «Devuélveme a mi chica - Remasterizado 2007» → «Devuélveme a mi chica». */
-export function cleanTitle(title: string): string {
-  return title
-    .split(' - ')[0]!
-    .replace(/\s*[([](feat\.?|ft\.?|with|con|remaster|remastered|remasterizado|live|en directo|versión|version)[^)\]]*[)\]]/gi, '')
-    .trim()
-}
-
-/** «Bizarrap, Quevedo» → «Bizarrap». */
-export function mainArtist(artist: string): string {
-  return artist.split(',')[0]!.trim()
-}
 
 const norm = (s: string) =>
   s
@@ -52,23 +40,7 @@ interface Entry {
   artistKey: string
 }
 
-/** Quita repetidas y canciones con títulos imposibles; deja una por canción. */
-export function poolEntries(tracks: TrackInfo[]): Entry[] {
-  const seen = new Set<string>()
-  const out: Entry[] = []
-  for (const t of tracks) {
-    const title = cleanTitle(t.title)
-    const artist = mainArtist(t.artist)
-    if (!title || !artist || title.length > 48) continue
-    const key = `${norm(title)}|${norm(artist)}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push({ title, artist, cover: t.cover, key, artistKey: norm(artist) })
-  }
-  return out
-}
-
-export function distinctArtists(entries: Entry[]): number {
+function distinctArtists(entries: Entry[]): number {
   return new Set(entries.map((e) => e.artistKey)).size
 }
 
@@ -91,14 +63,23 @@ function withOptions(right: Entry, wrong: Entry[], label: (e: Entry) => { title:
   return { options: all.map(label), correct: all.indexOf(right) }
 }
 
-/** Carátula pixelada: 3 portadas de álbumes famosos, 4 opciones (álbum + artista). */
-export function buildCoverQuiz(albums: AlbumInfo[]): BuiltRound[] | null {
+/**
+ * Carátula pixelada: 3 portadas de álbumes famosos, 4 opciones (álbum + artista).
+ * `seen`: las que ya le salieron a este jugador. No se repiten hasta que las haya visto todas
+ * (entonces se baraja de nuevo); se apuntan aquí las de esta partida.
+ */
+export function buildCoverQuiz(albums: AlbumInfo[], seen: Set<string> = new Set()): BuiltRound[] | null {
   const pool: Entry[] = albums
     .filter((a) => a.cover)
-    .map((a) => ({ title: a.name, artist: a.artist, cover: a.cover, key: norm(a.name), artistKey: norm(a.artist) }))
+    .map((a) => ({ title: a.name, artist: a.artist, cover: a.cover, key: `${norm(a.name)}|${norm(a.artist)}`, artistKey: norm(a.artist) }))
   if (distinctArtists(pool) < MIN_ARTISTS) return null
-  const answers = pickDistinct(pool, COVER_ROUNDS, new Set())
+  let answers = pickDistinct(pool.filter((e) => !seen.has(e.key)), COVER_ROUNDS, new Set())
+  if (answers.length < COVER_ROUNDS) {
+    seen.clear()
+    answers = pickDistinct(pool, COVER_ROUNDS, new Set())
+  }
   if (answers.length < COVER_ROUNDS) return null
+  for (const a of answers) seen.add(a.key)
   return answers.map((right) => {
     const wrong = pickDistinct(pool, 3, new Set([right.artistKey]))
     const { options, correct } = withOptions(right, wrong, (e) => ({ title: e.title, sub: e.artist }))
@@ -106,34 +87,65 @@ export function buildCoverQuiz(albums: AlbumInfo[]): BuiltRound[] | null {
   })
 }
 
-/** Trivia: «¿Quién canta…?» y «¿Cuál es de…?», alternando. */
-export function buildTriviaQuiz(entries: Entry[]): BuiltRound[] | null {
-  if (distinctArtists(entries) < MIN_ARTISTS) return null
-  const answers = pickDistinct(entries, TRIVIA_ROUNDS, new Set())
-  if (answers.length < TRIVIA_ROUNDS) return null
-  return answers.map((right, i) => {
-    const wrong = pickDistinct(entries, 3, new Set([right.artistKey]))
+// ───────────────────────── trivia ─────────────────────────
+
+interface Song extends Hit {
+  /** Artista principal y colaboradores, normalizados. */
+  artists: Set<string>
+  titleKey: string
+}
+
+const SONGS: Song[] = HITS.map((h) => ({
+  ...h,
+  artists: new Set([h.artist, ...(h.feat ?? [])].map(norm)),
+  titleKey: norm(h.title),
+}))
+
+/** Una canción al azar por artista: así no salen dos del mismo en la misma partida. */
+function pickSongs(n: number): Song[] {
+  const used = new Set<string>()
+  const out: Song[] = []
+  for (const s of shuffle(SONGS)) {
+    const a = norm(s.artist)
+    if (used.has(a)) continue
+    used.add(a)
+    out.push(s)
+    if (out.length === n) break
+  }
+  return out
+}
+
+/**
+ * Tres respuestas falsas del mismo género que la buena, de artistas distintos entre sí, sin nadie que
+ * cante en la buena ni una canción que se llame igual: que se pueda acertar sin trampa ni cartón.
+ */
+function wrongSongs(right: Song): Song[] {
+  const out: Song[] = []
+  const used = new Set(right.artists)
+  for (const s of shuffle(SONGS.filter((x) => x.genre === right.genre))) {
+    const a = norm(s.artist)
+    if (used.has(a) || [...s.artists].some((x) => right.artists.has(x)) || s.titleKey === right.titleKey) continue
+    used.add(a)
+    out.push(s)
+    if (out.length === 3) break
+  }
+  return out
+}
+
+function withChoices(right: Song, wrong: Song[], label: (s: Song) => string): { options: QuizRound['options']; correct: number } {
+  const all = shuffle([right, ...wrong])
+  return { options: all.map((s) => ({ title: label(s) })), correct: all.indexOf(right) }
+}
+
+/** Trivia: 5 preguntas de éxitos de los 90 a hoy, alternando «¿Quién canta…?» y «¿Cuál es de…?». */
+export function buildTriviaQuiz(): BuiltRound[] {
+  return pickSongs(TRIVIA_ROUNDS).map((right, i) => {
+    const wrong = wrongSongs(right)
     if (i % 2 === 0) {
-      const { options, correct } = withOptions(right, wrong, (e) => ({ title: e.artist }))
+      const { options, correct } = withChoices(right, wrong, (s) => s.artist)
       return { round: { prompt: `¿Quién canta «${right.title}»?`, options, timeMs: TRIVIA_TIME_MS }, correct }
     }
-    const { options, correct } = withOptions(right, wrong, (e) => ({ title: e.title }))
+    const { options, correct } = withChoices(right, wrong, (s) => s.title)
     return { round: { prompt: `¿Cuál es de ${right.artist}?`, options, timeMs: TRIVIA_TIME_MS }, correct }
   })
 }
-
-/** Búsquedas de reserva para llenar el bote cuando la noche acaba de empezar. */
-export const SEED_QUERIES = [
-  'Hombres G',
-  'Estopa',
-  'El Canto del Loco',
-  'La Oreja de Van Gogh',
-  'Fito y Fitipaldis',
-  'Alejandro Sanz',
-  'Mecano',
-  'Melendi',
-  'Jarabe de Palo',
-  'Pereza',
-  'Rosalía',
-  'Queen',
-]

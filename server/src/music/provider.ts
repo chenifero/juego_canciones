@@ -27,6 +27,4 @@ export interface MusicProvider {
   skip(): Promise<void>
   /** Solo Spotify: ms que faltan para que nos deje volver a preguntar (0 = libre). */
   blockedForMs?(scope?: 'player' | 'catalog'): number
-  /** Solo el simulador: todo su catálogo, para las preguntas de los minijuegos. */
-  sampleTracks?(): TrackInfo[]
 }

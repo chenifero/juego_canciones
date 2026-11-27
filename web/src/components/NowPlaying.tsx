@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
-import type { PublicState } from '../../../shared/types.ts'
+import type { MeState, PublicState } from '../../../shared/types.ts'
+import { inMyDuel } from '../lib/duel.ts'
 import { progressAt, useServerNow } from '../lib/store.ts'
 import { cx, fmtTime } from '../lib/util.ts'
 import { Avatar } from './Avatar.tsx'
@@ -12,22 +13,31 @@ const IDLE_TEXT: Record<string, string> = {
 }
 
 /** La ventana de la máquina: qué suena y cuánto falta para el cierre. */
-export function NowPlaying({ state, duelShownElsewhere = false }: { state: PublicState; duelShownElsewhere?: boolean }) {
+export function NowPlaying({
+  state,
+  me,
+  duelShownElsewhere = false,
+}: {
+  state: PublicState
+  me: MeState | null
+  duelShownElsewhere?: boolean
+}) {
   const now = useServerNow(20)
   const track = state.now.track
   const progress = progressAt(state, now)
   const duration = track?.durationMs ?? 1
   const toLock = state.lockAt ? Math.max(0, state.lockAt - now) : null
-  // Si la barra de duelo ya está a la vista, la ventana no lo repite
-  const duel = state.phase === 'duel' && !duelShownElsewhere
-  const quiet = state.phase === 'duel' && duelShownElsewhere
-  const urgent = toLock !== null && toLock <= 10_000 && (state.phase === 'open' || state.phase === 'duel')
+  // El VS solo lo ven quienes pidieron las finalistas; si su barra ya está a la vista, la ventana no lo repite
+  const mineInDuel = inMyDuel(state, me)
+  const duel = mineInDuel && !duelShownElsewhere
+  const quiet = mineInDuel && duelShownElsewhere
+  const urgent = toLock !== null && toLock <= 10_000 && (state.phase === 'open' || mineInDuel)
 
   let led = '-:--'
   let label: React.ReactNode
   if ((state.phase === 'open' || state.phase === 'duel') && toLock !== null) {
     led = fmtTime(toLock)
-    label = state.phase === 'duel' ? 'Duelo final ×2' : 'La primera suena después'
+    label = state.phase !== 'duel' ? 'La primera suena después' : mineInDuel ? 'Duelo final ×2' : 'Ya se decide la siguiente'
   } else if (state.phase === 'locked') {
     label = state.locked ? (
       <span className="flex min-w-0 items-center gap-2">

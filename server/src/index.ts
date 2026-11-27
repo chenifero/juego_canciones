@@ -12,7 +12,7 @@ import { SpotifyProvider } from './music/spotify.ts'
 import { PHOTO_DIR, deleteAllPhotos, deletePhoto, savePhoto } from './photos.ts'
 import { famousAlbums } from './albums.ts'
 import { LoginGuard, WindowCounter, clientIp } from './ratelimit.ts'
-import { MIN_ARTISTS, SEED_QUERIES, distinctArtists, poolEntries } from './quiz.ts'
+import { MIN_ARTISTS } from './quiz.ts'
 import { debounced, readJson, writeJson } from './store.ts'
 import { securityHeaders } from './security.ts'
 
@@ -238,31 +238,6 @@ function cacheTracks(tracks: TrackInfo[]): void {
   if (trackCache.size > 2_000) for (const [k, v] of trackCache) if (now - v.at > 30 * 60_000) trackCache.delete(k)
 }
 
-/**
- * Bote de canciones para la trivia: lo que se ha buscado esta noche
- * y, si aún hay poco, unas búsquedas de reserva (se hacen una vez y se guardan 1 h).
- */
-let seedTracks: TrackInfo[] = []
-let seedAt = 0
-let seeding: Promise<void> | null = null
-function quizPool(): TrackInfo[] {
-  return [...[...trackCache.values()].map((v) => v.track), ...seedTracks, ...(music.sampleTracks?.() ?? [])]
-}
-async function ensureQuizPool(): Promise<TrackInfo[]> {
-  const enough = distinctArtists(poolEntries([...engine.tracksTonight(), ...quizPool()])) >= MIN_ARTISTS * 2
-  if (!enough && Date.now() - seedAt > 60 * 60_000) {
-    seeding ??= (async () => {
-      const found = await Promise.allSettled(SEED_QUERIES.map((q) => music.search(q)))
-      const tracks = found.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
-      if (tracks.length) {
-        seedTracks = tracks
-        seedAt = Date.now()
-      }
-    })().finally(() => (seeding = null))
-    await seeding
-  }
-  return quizPool()
-}
 
 io.on('connection', (socket) => {
   const ip = clientIp(socket)
@@ -352,11 +327,10 @@ io.on('connection', (socket) => {
   on(socket, 'support', (p) => engine.support(me(), p.requestId))
   on(socket, 'game:start', async (p) => {
     const u = me()
-    // En el VS el juego lo decide el servidor (sorpresa, igual para los dos equipos): se preparan los datos de los dos de preguntas
+    // En el VS el juego lo decide el servidor (sorpresa, igual para los dos equipos): se preparan las carátulas por si toca
     const duel = engine.inDuel(u)
-    const pool = duel || p.game === 'trivia' ? await ensureQuizPool() : []
     const albums = duel || p.game === 'cover' ? await famousAlbums(music, MIN_ARTISTS) : []
-    return engine.startGame(u, p.game, pool, albums)
+    return engine.startGame(u, p.game, albums)
   })
   on(socket, 'game:answer', (p) => engine.answerQuiz(me(), p.sessionId, p.choice, p.ms))
   on(socket, 'game:finish', (p) => engine.finishGame(me(), p.sessionId, p.score))

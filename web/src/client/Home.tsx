@@ -19,6 +19,7 @@ import { toast } from '../components/Toasts.tsx'
 import { Tour, tourSeen } from '../components/Tour.tsx'
 import { WinnerOverlay } from '../components/WinnerOverlay.tsx'
 import { GameRunner, startGame } from '../games/GameRunner.tsx'
+import { inMyDuel } from '../lib/duel.ts'
 import { currentEnergy } from '../lib/energy.ts'
 import { emit } from '../lib/socket.ts'
 import { useServerNow } from '../lib/store.ts'
@@ -58,8 +59,9 @@ export function Home({
   const [urgent, setUrgent] = useState(false)
   const shakeRef = useRef<HTMLDivElement>(null)
 
-  // El duelo se abre a pantalla completa una vez por duelo; luego se puede minimizar
-  const duel = getDuel(state)
+  // El duelo se abre a pantalla completa una vez por duelo; luego se puede minimizar.
+  // Solo lo ven las dos personas que pidieron las finalistas: el resto sigue jugando y pidiendo.
+  const duel = inMyDuel(state, me) ? getDuel(state) : null
   const duelKey = duel && state.duel ? `${state.duel.aId}-${state.duel.bId}-${state.duel.startsAt}` : null
   const [dismissedDuel, setDismissedDuel] = useState<string | null>(null)
   const duelOpen = !!duelKey && dismissedDuel !== duelKey && !session
@@ -105,10 +107,9 @@ export function Home({
     }
   }, [])
 
-  // VS: si tu equipo es finalista, salta solo un juego sorpresa (el servidor lo elige, igual para los dos equipos).
+  // VS: si pediste una de las finalistas, salta solo un juego sorpresa (el servidor lo elige, igual para los dos).
   // Si cierras el juego, no vuelve a saltar en este VS (puedes volver con «Jugar»).
-  const inDuelTeam =
-    state.phase === 'duel' && !!state.duel && !!me.teamId && (me.teamId === state.duel.aId || me.teamId === state.duel.bId)
+  const inDuelTeam = !!duel
   const [duelOptOut, setDuelOptOut] = useState<string | null>(null)
   useEffect(() => {
     if (!inDuelTeam || !duelKey || session || duelOptOut === duelKey) return
@@ -138,7 +139,7 @@ export function Home({
 
   return (
     <div className="mx-auto min-h-[100dvh] max-w-lg px-4 pb-48 safe-top">
-      <Urgency state={state} shakeRef={shakeRef} onChange={setUrgent} />
+      <Urgency state={state} me={me} shakeRef={shakeRef} onChange={setUrgent} />
       <div ref={shakeRef}>
       <header className="pb-3">
         <Bulbs count={15} size={7} chase={!!duel} className="px-1" />
@@ -185,7 +186,7 @@ export function Home({
         )}
       </AnimatePresence>
 
-      <NowPlaying state={state} duelShownElsewhere={!!duel} />
+      <NowPlaying state={state} me={me} duelShownElsewhere={!!duel} />
 
       <Nudge state={state} me={me} urgent={urgent} onPlay={() => setPickerOpen(true)} onSearch={() => setSearchOpen(true)} />
 
@@ -262,7 +263,7 @@ export function Home({
         onPlay={playDuel}
       />
       <GameRunner session={session} state={state} me={me} onClose={closeGame} onAgain={nextGame} />
-      <WinnerOverlay />
+      <WinnerOverlay me={me} />
       <Tour
         open={tourOpen && !duelOpen && !session && !doseCode && !searchOpen && !pickerOpen && !selected && !faceOpen && !scanOpen}
         onClose={() => setTourOpen(false)}

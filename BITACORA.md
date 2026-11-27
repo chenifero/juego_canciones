@@ -705,3 +705,35 @@ A Sergio le gusta cómo se ven los juegos, pero los quería **un poco más difí
   - Los fallos de Spotify se escriben en el log de Fly (una vez cada 10 min por tipo) y «Spotify vuelve a responder» al recuperarse.
   - `AdminApp.tsx`: el aviso rosa enseña el motivo real del error.
   - Prueba nueva `server/scripts/spotify-limits.ts` (fetch falso), añadida a `npm test`. Tipos y pruebas en verde.
+
+## 26/11/2026 · Arreglo de Spotify llevado al Malibú
+
+- **Petición de Sergio:** pasar los últimos cambios de esta versión a `pidecanciones_pubmalibu`. Solo faltaba `c10f7d2` (lo de Spotify del 25/11); entró limpio allí, con «el dueño» en vez de «la dueña». Tipos, pruebas y build en verde en el Malibú.
+
+## 27/11/2026 · El VS solo para sus dos protagonistas y dosis para cualquier canción
+
+- **Petición de Sergio:** (1) que el VS solo lo vean quienes pidieron las dos canciones que compiten y el resto siga jugando y pidiendo; (2) que la dosis se pueda dar a cualquier canción del ranking.
+- **Decisión tomada:** «quien la pidió» se entiende al pie de la letra. Los del equipo de una finalista no juegan el VS: para ellos esa canción queda cerrada como para cualquiera de fuera.
+- **Servidor (`engine.ts`):** `frozen(r, u)` ya depende del jugador: en el VS una finalista solo admite votos y partidas de quien la pidió; las demás canciones siguen abiertas para todos (antes se congelaban). `inDuel` = pidió una finalista; juega el VS por la suya aunque estuviera ayudando a otra, y su `teamId` en `MeState` pasa a ser la suya. Una partida empezada antes del VS por una finalista ajena no suma al acabar. La dosis vale para cualquier canción en espera (a las finalistas les llega ×2).
+- **Móvil:** nuevo `web/src/lib/duel.ts` (`isFinalist`, `inMyDuel`, `closedForMe`). La cuenta atrás de 10 s, la pantalla del VS, la barra del duelo, la alarma roja de los últimos 10 s y el «¡Premio!» solo salen a esas dos personas. A las demás, la ventana dice «Ya se decide la siguiente», las finalistas salen apagadas en el ranking, en «Jugar» y en la ficha («Está en el VS: ahí solo juega quien la pidió. Puedes darle una dosis»), y el rótulo no les manda a jugar por un equipo cerrado. La pantalla del VS pierde los botones «Apoyar arriba/abajo». Una partida normal ya no se corta al acabar el VS (solo las del VS). La dosis lista todo el ranking, con «Dar ×2» en las finalistas.
+- Pruebas nuevas en `server/scripts/duel-games.ts`. Tipos, `npm test` y build en verde. Comprobado en el navegador con el simulador (390 px): alguien de fuera ve la pantalla normal y puede jugar por la tercera; Ana, finalista, entra directa al juego sorpresa del VS.
+- Sin subir a GitHub.
+
+## 27/11/2026 · Trivia con preguntas de música general (90 a hoy)
+
+- **Petición de Sergio:** las preguntas de la Trivia eran demasiado rebuscadas; tienen que ser de música general de los 90 a hoy y de los géneros más escuchados. Le parece bien la decisión del VS (solo quien pidió la canción, no su equipo).
+- **Causa:** la Trivia montaba las preguntas con todo lo que la gente había buscado esa noche en Spotify más unas búsquedas de reserva (`SEED_QUERIES`), y ahí salían caras B, versiones y canciones poco conocidas.
+- **Cambio:** banco fijo en `server/src/hits.ts`: 172 éxitos muy conocidos de 1990 a hoy en 6 géneros (pop, rock, rap, electrónica, latino y español), con los artistas que colaboran en cada uno. `buildTriviaQuiz()` (en `quiz.ts`) alterna «¿Quién canta…?» y «¿Cuál es de…?». Las respuestas falsas son del mismo género, de artistas distintos y nunca de alguien que también canta la buena.
+- Fuera el bote de Spotify de la Trivia (`ensureQuizPool`, `SEED_QUERIES`, `poolEntries`, `tracksTonight`, `sampleTracks` del simulador): la Trivia ya no hace ninguna llamada a Spotify y siempre tiene preguntas, también en el VS. La Carátula no cambia.
+- Prueba nueva `server/scripts/trivia.ts` (2.000 partidas sin una pregunta con dos respuestas buenas), añadida a `npm test`. Tipos, pruebas y build en verde. Sin subir a GitHub.
+
+## 27/11/2026 · Carátula: más álbumes y sin repetir
+
+- **Petición de Sergio:** la Carátula se mantiene con álbumes de todas las épocas, pero con más, porque se repiten si juegas dos o tres veces seguidas.
+- **Causa:** solo había 42 álbumes y cada partida elegía 3 al azar sin acordarse de lo que ya te había salido.
+- **Cambios:**
+  - `FAMOUS_ALBUMS` (`server/src/albums.ts`) pasa de 42 a 206 álbumes, por bloques: clásicos, rock, pop, rap, electrónica, latino y español.
+  - Baraja por jugador (`coversSeen` en `engine.ts`): a nadie se le repite una portada hasta haberlas visto todas (~68 partidas); entonces se baraja otra vez. Se borra al cerrar la noche.
+  - Portadas guardadas en `data/albums.json` (las del simulador, en `albums-mock.json`), para no volver a buscarlas en Spotify tras cada reinicio o despliegue. Se buscan de 3 en 3 en segundo plano; solo se espera si aún no hay bastantes para una partida. Las que no aparecen se reintentan cada 12 h y el log dice cuántas hay («Carátulas: N de 206»).
+- La prueba `server/scripts/trivia.ts` comprueba también la lista (sin repetidos) y 62 partidas seguidas sin repetir portada. Tipos, pruebas y build en verde. Sin subir a GitHub.
+- **Sin comprobar contra Spotify real** (en local no hay credenciales): si algún nombre no coincide con el de Spotify, ese álbum se salta solo. Mirar el log de Fly tras el primer juego de Carátula.

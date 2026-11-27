@@ -51,7 +51,7 @@ function Contender({ r, side, me }: { r: SongRequest; side: 'a' | 'b'; me: MeSta
 }
 
 /**
- * Cuenta atrás de 10 s antes del duelo: letrero de neón en el centro de la pantalla
+ * Cuenta atrás de 10 s antes del duelo (solo para quienes pidieron la #1 y la #2): letrero de neón en el centro de la pantalla
  * con la #1 VS la #2 y los segundos en LED. Al empezar el duelo se apaga y entra el VS.
  */
 export function DuelCountdown({ state, me, blocked }: { state: PublicState; me: MeState | null; blocked: boolean }) {
@@ -61,8 +61,10 @@ export function DuelCountdown({ state, me, blocked }: { state: PublicState; me: 
   const a = state.ranking[0]
   const b = state.ranking[1]
   const toDuel = state.duelAt !== null ? state.duelAt - now : null
+  // Solo la ven las dos personas que pidieron la #1 y la #2: el VS es suyo
+  const mine = !!me?.activeRequestId && (me.activeRequestId === a?.id || me.activeRequestId === b?.id)
   const live =
-    state.phase === 'open' && !!a && !!b && toDuel !== null && toDuel <= PRE_DUEL_MS && toDuel > -GRACE_MS
+    mine && state.phase === 'open' && !!a && !!b && toDuel !== null && toDuel <= PRE_DUEL_MS && toDuel > -GRACE_MS
   const open = live && !blocked && dismissedRound !== state.round
   const secs = live ? Math.max(0, Math.ceil(toDuel! / 1000)) : 0
   const hot = secs <= 3

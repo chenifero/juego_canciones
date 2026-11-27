@@ -131,10 +131,6 @@ export class MockProvider implements MusicProvider {
     return [{ name, artist, cover: cover(name, artist) }]
   }
 
-  sampleTracks(): TrackInfo[] {
-    return TRACKS
-  }
-
   async getTrack(id: string): Promise<TrackInfo | null> {
     return TRACKS.find((t) => t.id === id) ?? null
   }

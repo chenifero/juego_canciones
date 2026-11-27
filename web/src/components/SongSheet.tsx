@@ -1,5 +1,6 @@
 import { Camera, Lightning } from '@phosphor-icons/react'
 import type { MeState, PublicState, SongRequest } from '../../../shared/types.ts'
+import { closedForMe, isFinalist } from '../lib/duel.ts'
 import { energyFor } from '../lib/energy.ts'
 import { useServerNow } from '../lib/store.ts'
 import { Recharge } from './GamePicker.tsx'
@@ -28,8 +29,9 @@ export function SongSheet({
   // Siempre la versión más reciente desde el estado
   const r = request ? (state.ranking.find((x) => x.id === request.id) ?? null) : null
   const pos = r ? state.ranking.findIndex((x) => x.id === r.id) + 1 : 0
-  const inDuel = !!(r && state.phase === 'duel' && state.duel && (state.duel.aId === r.id || state.duel.bId === r.id))
-  const frozen = state.phase === 'duel' && !inDuel
+  const inDuel = isFinalist(state, r?.id)
+  // En el VS solo juegan por las finalistas quienes las pidieron
+  const frozen = closedForMe(state, me, r?.id)
   const mine = !!r && me?.activeRequestId === r.id
   const myTeam = !!r && me?.teamId === r.id
   const voteValue = inDuel ? 2 : 1
@@ -65,7 +67,7 @@ export function SongSheet({
             </div>
           </div>
 
-          {frozen && <p className="text-[15px] font-semibold text-pink">Duelo en marcha: esta espera a la siguiente ronda.</p>}
+          {frozen && <p className="text-[15px] font-semibold text-pink">Está en el VS: ahí solo juega quien la pidió. Puedes darle una dosis.</p>}
 
           <div className="grid gap-3">
             {canVote && (

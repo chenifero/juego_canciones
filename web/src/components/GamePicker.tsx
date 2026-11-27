@@ -2,6 +2,7 @@ import { ArrowsLeftRight, Cards, HandFist, ImageSquare, Question, Shuffle, Targe
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { GameId, MeState, PublicState } from '../../../shared/types.ts'
+import { closedForMe, isFinalist } from '../lib/duel.ts'
 import { currentEnergy, energyFor, type Energy } from '../lib/energy.ts'
 import { useServerNow } from '../lib/store.ts'
 import { GAMES, cx, fmtTime } from '../lib/util.ts'
@@ -51,12 +52,14 @@ export function GamePicker({
   onSearch: () => void
 }) {
   const now = useServerNow(2)
-  const team = me?.teamId ? state.ranking.find((r) => r.id === me.teamId) : null
+  const teamRow = me?.teamId ? state.ranking.find((r) => r.id === me.teamId) : null
+  // Si tu equipo está en el VS y no la pediste tú, toca elegir otra canción
+  const team = teamRow && !closedForMe(state, me, teamRow.id) ? teamRow : null
   const [choosing, setChoosing] = useState(false)
   useEffect(() => {
     if (open) setChoosing(false)
   }, [open])
-  const duelX = state.phase === 'duel' && team && state.duel && (state.duel.aId === team.id || state.duel.bId === team.id)
+  const duelX = !!team && isFinalist(state, team.id)
   const mult = duelX ? 2 : 1
   const energy = currentEnergy(me, now)
   const empty = energy.left <= 0
@@ -195,8 +198,8 @@ function SongChooser({
   onSearch: () => void
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  // En el VS solo se puede jugar por las dos finalistas
-  const frozenOut = (id: string) => state.phase === 'duel' && !!state.duel && state.duel.aId !== id && state.duel.bId !== id
+  // En el VS, por las dos finalistas solo juegan quienes las pidieron
+  const frozenOut = (id: string) => closedForMe(state, me, id)
 
   if (!state.ranking.length) {
     return (

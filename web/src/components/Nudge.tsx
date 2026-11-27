@@ -1,6 +1,7 @@
 import { Lightning, MusicNotesPlus } from '@phosphor-icons/react'
 import type { MeState, PublicState } from '../../../shared/types.ts'
 import { useServerNow } from '../lib/store.ts'
+import { closedForMe, isFinalist } from '../lib/duel.ts'
 import { currentEnergy } from '../lib/energy.ts'
 import { cx } from '../lib/util.ts'
 import { Bulbs } from './machine.tsx'
@@ -24,7 +25,8 @@ export function Nudge({
   onSearch: () => void
 }) {
   const now = useServerNow(2)
-  const myId = me.activeRequestId ?? me.teamId
+  // Un equipo ajeno que está en el VS no cuenta: ahí solo juega quien lo pidió
+  const myId = me.activeRequestId ?? (closedForMe(state, me, me.teamId) ? null : me.teamId)
   const mineIdx = myId ? state.ranking.findIndex((r) => r.id === myId) : -1
   const locked = !!state.locked && state.locked.id === myId
   const canRequest = !me.activeRequestId && me.nextRequestAt <= now
@@ -41,7 +43,7 @@ export function Nudge({
 
   if (mineIdx >= 0) {
     // En el VS las partidas son sorpresa y no gastan créditos
-    const finalist = state.phase === 'duel' && !!state.duel && (myId === state.duel.aId || myId === state.duel.bId)
+    const finalist = isFinalist(state, myId)
     out = energy.left <= 0 && !finalist
     // La cuenta atrás ya va en LED en el pulsador JUGAR: aquí no se repite
     const outText = energy.readyAt ? 'Sin partidas por un rato' : 'Sin partidas hasta la siguiente'
